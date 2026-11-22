@@ -70,6 +70,8 @@ using FtpClient client = FtpClient.Create(options);
 
 `Dispose` and `DisposeAsync` are repeatable. A transfer that is in progress finishes with a failed result (it does not throw), and operations waiting in the queue return `ConnectionClosed` without contacting the server. Afterwards `ConnectAsync` and `DisconnectAsync` throw `ObjectDisposedException`, and every other operation returns `ConnectionClosed`.
 
+The synchronous `Dispose` is safe on a UI thread (WPF, WinForms), and so is disposing `FtpClientFactory` or the DI container there. FluentFTP does not use `ConfigureAwait(false)` internally, so the client never calls it on your synchronization context: every operation, `DisconnectAsync` and the disposal run on the thread pool.
+
 ## Options
 
 | Property | Default | Meaning |

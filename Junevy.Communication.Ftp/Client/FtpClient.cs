@@ -71,7 +71,10 @@ public sealed partial class FtpClient : IDisposable, IAsyncDisposable
     }
 
     /// <summary>释放客户端：取消正在进行的操作，发送 QUIT（尽力而为）并关闭控制连接。可以重复调用。</summary>
-    /// <remarks>不要在进度回调里调用同步的 <see cref="Dispose"/>：它会等待正在进行的传输结束。</remarks>
+    /// <remarks>
+    /// 可以在界面线程（WPF、WinForms）上调用：释放与 SDK 的调用都在线程池上执行，不需要回到调用方的线程。
+    /// 不要在进度回调里调用同步的 <see cref="Dispose"/>：它会等待正在进行的传输结束。
+    /// </remarks>
     public void Dispose() => DisposeAsync().AsTask().GetAwaiter().GetResult();
 
     /// <summary>异步释放客户端。可以重复调用，每次都等待同一次释放完成。</summary>

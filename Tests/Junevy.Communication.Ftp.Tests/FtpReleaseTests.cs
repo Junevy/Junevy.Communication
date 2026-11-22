@@ -124,6 +124,27 @@ public sealed class FtpReleaseTests
         Assert.Equal(0, Volatile.Read(ref unobserved));
     }
 
+    // 界面线程上开始的连接进行中（服务器登录很慢）时，在界面线程上同步释放（关闭窗口时的常见写法）：
+    // 进行中的 SDK 调用不能依赖界面线程才能结束，否则释放等待串行门时死锁（F32）。
+    [Fact]
+    public async Task SyncReleaseOnAUiThread_WhileAConnectStartedThereIsInProgress_DoesNotDeadlock()
+    {
+        await using FakeFtpServer server = FtpFixtures.Start();
+        server.Faults.DelayReply("PASS", TimeSpan.FromSeconds(2));
+        FtpClientOptions options = FtpTestClients.OptionsFor(server);
+        options.ReadTimeout = 10000;
+        var client = FtpClient.Create(options);
+        using var ui = new UiThreadContext();
+        Task<CommResult>? connecting = null;
+        await ui.RunAsync(() => { connecting = client.ConnectAsync(); });
+        await Polling.WaitUntilAsync(() => server.Commands.Snapshot().Any(c => c.Verb == "PASS"));
+
+        await Arrival.WithinAsync(ui.RunAsync(client.Dispose), 5000);
+        CommResult result = await Arrival.WithinAsync(connecting!, 5000);
+
+        Assert.Contains(result.ErrorKind, new[] { CommErrorKind.Cancelled, CommErrorKind.ConnectionClosed });
+    }
+
     // MLSD 的应答延迟 2 秒，并放宽读超时：释放发生在操作进行中，而不是等超时之后。
     private static FtpClient CreateClientWithSlowListing(FakeFtpServer server)
     {

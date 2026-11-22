@@ -8,7 +8,7 @@ using static Junevy.Communication.Ftp.Tests.TestSupport.SdkTestClients;
 namespace Junevy.Communication.Ftp.Tests;
 
 /// <summary>
-/// FluentFTP 的行为钉住（P6-C14；第 18.2 节 F14–F18、F28–F31）：直接调用 SDK，断言它对"不存在"、断线与超时的实际表现。
+/// FluentFTP 的行为钉住（P6-C14；第 18.2 节 F14–F18、F28–F32）：直接调用 SDK，断言它对"不存在"、断线与超时的实际表现。
 /// 适配层依赖这些行为（例如列空目录时是否需要本库再检查一次），SDK 升级改变行为时这些测试先失败。
 /// </summary>
 [Collection(SocketTimingCollection.Name)]
@@ -193,6 +193,33 @@ public sealed class FtpSdkBehaviourTests
         FtpListItem[] items = await sdk.GetListing("/docs", FtpListOption.Auto, CancellationToken.None);
 
         Assert.Equal(2, items.Length);
+    }
+
+    [Fact]
+    public async Task Disconnect_StartedOnAUiThread_CannotFinishWhileThatThreadIsBlocked()
+    {
+        // F32：SDK 内部的 await 不带 ConfigureAwait(false)。在界面线程上开始的调用把后续步骤投递回界面线程，
+        // 界面线程同步等待它时调用无法结束（真实界面里就是死锁），界面线程空闲之后才继续。
+        // QUIT 的应答延迟一点，保证 SDK 读应答时数据还没到、必须挂起等待。
+        await using FakeFtpServer server = FtpFixtures.Start();
+        server.Faults.DelayReply("QUIT", TimeSpan.FromMilliseconds(200));
+        await using AsyncFtpClient sdk = await ConnectAsync(server);
+        using var ui = new UiThreadContext();
+        Task? disconnect = null;
+        bool finishedWhileBlocked = true;
+
+#pragma warning disable xUnit1031 // 被测行为就是界面线程上的同步等待：它让 SDK 的调用无法继续。
+        await Arrival.WithinAsync(
+            ui.RunAsync(() =>
+            {
+                disconnect = sdk.Disconnect(CancellationToken.None);
+                finishedWhileBlocked = disconnect.Wait(1500);
+            }),
+            5000);
+#pragma warning restore xUnit1031
+
+        Assert.False(finishedWhileBlocked);
+        await Arrival.WithinAsync(disconnect!, 5000);
     }
 
     private static T? FindInner<T>(Exception exception)

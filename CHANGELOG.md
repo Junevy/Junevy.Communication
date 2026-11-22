@@ -2,6 +2,17 @@
 
 本项目所有显著变更记录于此。格式参考 Keep a Changelog，版本遵循 SemVer。
 
+## [Unreleased] — Ftp：界面线程上的同步释放死锁（消费方报告）
+
+### 修正（Fixed）
+
+- 2026-11-23 [Ftp] **在 WPF / WinForms 界面线程上调用 `FtpClient.Dispose()` 或 `FtpClientFactory.Dispose()`（包括 DI 容器的同步释放）会永久死锁**。原因：FluentFTP 55.0.0 内部的 await 一个也不带 `ConfigureAwait(false)`（反编译核对，第 18.2 节 F32），在界面线程上开始的 SDK 调用把后续步骤投递回界面线程，而同步释放正阻塞着它。只要释放时控制连接已建立（发 QUIT），或者界面线程上开始的连接、存活检查还没结束，就会死锁。修正放在内部的 `FtpLifecycle`：进入 SDK 的每条路径（操作、`DisconnectAsync`、释放）都先到线程池上执行，不再在调用方的同步上下文里调用 SDK；"已释放"标记仍在调用方线程上立即生效。只把同步 `Dispose()` 搬到线程池（FluentFTP 自己的同步 `Dispose` 的做法）不够：工厂的同步释放经 `NamedRegistry` 等待的是 `DisposeAsync`，界面线程上开始、仍在进行的 SDK 调用也照样绑在界面线程上。公开 API 不变；进度回调本来就在 SDK 的线程上触发（README 已写明），现在一律是线程池线程。
+
+### 新增（Added）
+
+- 2026-11-23 [Tests] 共享测试库新增 `UiThreadContext`（`Junevy.Communication.Testing`）：一个专用线程加只支持 `Post` 的同步上下文，模拟界面线程，用来验证同步 API 不依赖调用方的上下文。Ftp 新增 4 条：`FtpDisposeTests` 的 `Dispose_OnUiThread_WhileConnected_DoesNotDeadlock`、`FactoryDispose_OnUiThread_WhileConnected_DoesNotDeadlock`，`FtpReleaseTests.SyncReleaseOnAUiThread_WhileAConnectStartedThereIsInProgress_DoesNotDeadlock`（登录应答延迟 2 秒时在界面线程上同步释放），以及 SDK 钉住 `FtpSdkBehaviourTests.Disconnect_StartedOnAUiThread_CannotFinishWhileThatThreadIsBlocked`（F32）。修正前前三条都超时（死锁），修正后通过。
+- 2026-11-23 验收：解决方案 Debug 构建 0 警告 0 错误；`build/test-affected.ps1`（共享测试库有改动，选中 18 个测试项目、31 个测试宿主）8461 通过、0 失败、128 跳过，Ftp 193 通过；新增的 4 条界面线程用例连续 5 遍通过。
+
 ## [Unreleased] — Siemens：与第三方 S7 服务器核对
 
 ### 新增（Added）

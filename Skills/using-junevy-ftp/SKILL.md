@@ -104,7 +104,7 @@ FtpClient client = factory.GetOrAdd("line1", options);
 | `UploadFileAsync`, `UploadAsync` | **Not atomic.** `Overwrite` (default) or `Skip`. Progress is `IProgress<FtpTransferProgress>`. |
 | `DownloadFileAsync` | **Atomic:** writes a temporary file, then replaces the target. `Skip` checks the local file before connecting. |
 | `DownloadAsync` | Writes to a stream you own from its current position; the library does not dispose it. Async-only streams (an ASP.NET Core body) work. |
-| `Dispose` / `DisposeAsync` | Repeatable. A transfer in progress finishes as a failed result. Afterwards `ConnectAsync` and `DisconnectAsync` throw `ObjectDisposedException`, and other operations return `ConnectionClosed`. |
+| `Dispose` / `DisposeAsync` | Repeatable. A transfer in progress finishes as a failed result. Afterwards `ConnectAsync` and `DisconnectAsync` throw `ObjectDisposedException`, and other operations return `ConnectionClosed`. Sync `Dispose` (client, factory, DI container) is safe on a WPF / WinForms UI thread; before 2026-11-23 it deadlocked there, so drop any `Task.Run(() => client.Dispose())` workaround. |
 
 The full option table, the error table and the "Verification status" are in [Junevy.Communication.Ftp/README.md](file://Junevy.Communication.Ftp/README.md).
 
