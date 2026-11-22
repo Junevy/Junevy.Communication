@@ -21,6 +21,16 @@ tags: [协议细节, Junevy.Communication, Ftp, FTP, FTPS]
 - 释放之后，`ConnectAsync` 与 `DisconnectAsync` 抛 `ObjectDisposedException`，其余操作返回 `ConnectionClosed`，不连接服务器。
 - 释放前先发 QUIT（尽力而为，最多等 `ReadTimeout`）。
 
+### 不在调用方的同步上下文里调用 SDK（F32，2026-11-23）
+
+FluentFTP 55.0.0 内部的 await **一个也不带** `ConfigureAwait(false)`（反编译核对）：在界面线程上开始的 SDK 调用，后续步骤全部投递回界面线程。消费方（AutomationSystem）在 WPF 界面线程上调用同步的 `FtpClient.Dispose()` 时永久死锁：释放要发 QUIT，QUIT 的后续步骤在等界面线程，而界面线程在等释放。
+
+- **做法**：内部的 `FtpLifecycle` 让进入 SDK 的每条路径（`RunAsync` 承载的全部操作、`DisconnectAsync`、释放）都先 `Task.Run` 到线程池。"已释放"标记仍在调用方线程上立即设置，之后开始的操作马上看到它；取消、等串行门、QUIT 与释放 SDK 在线程池上执行。
+- **为什么不是只改 `Dispose()`**：FluentFTP 自己的同步 `Dispose` 就是 `Task.Run(DisposeAsync).Wait()`，但它只解决一半。`FtpClientFactory` 的同步释放经 `NamedRegistry` 同步等待的是 `DisposeAsync`；界面线程上开始、仍在进行的连接（慢登录）或存活检查也绑在界面线程上，释放在线程池上等串行门时照样死锁（用例 `SyncReleaseOnAUiThread_WhileAConnectStartedThereIsInProgress_DoesNotDeadlock`）。
+- 每次操作多一次线程池切换，相对网络往返可以忽略。进度回调一律在线程池线程上触发（README 本来就写"在 SDK 的线程上"）。
+- 测试用共享测试库的 `UiThreadContext` 模拟界面线程；SDK 行为由 `Disconnect_StartedOnAUiThread_CannotFinishWhileThatThreadIsBlocked` 钉住，FluentFTP 升级后若改用 `ConfigureAwait(false)`，这条会先失败。
+- 其他 SDK 包的静态核对：MQTTnet 5.2 与 OPC UA SDK 2.0.1 的 await 基本都带 `ConfigureAwait(false)`，没有发现同样的问题；WebApi.Server（ASP.NET Core）与 Secs 没有做界面线程的动态验证。
+
 ## 操作中断线归为 Timeout（F30，偏离计划）
 
 控制连接在操作进行中断线（FIN 或 RST），SDK 仍在等待应答，要等到读超时才抛出 `TimeoutException`。库把它归为 **`Timeout`**，不归 `ConnectionClosed`：超时之后无法可靠地区分"断了"与"慢"。与计划的 `ConnectionClosed` 不同，用户 2026-10-18 接受现状（设计 20.11）。
